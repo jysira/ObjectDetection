@@ -1,3 +1,4 @@
+# 将图像与变长目标列表配对，避免批处理时丢框。
 from __future__ import annotations
 
 from pathlib import Path
@@ -22,8 +23,13 @@ class DefectDataset(Dataset):
     [class_id, x_center, y_center, width, height]（归一化坐标）。
     """
 
-    def __init__(self, image_dir: str | Path, label_dir: str | Path,
-                 image_size: int = 640, transform: Callable | None = None):
+    def __init__(
+        self,
+        image_dir: str | Path,
+        label_dir: str | Path,
+        image_size: int = 640,
+        transform: Callable | None = None,
+    ):
         self.images = image_files(image_dir)
         self.label_dir = Path(label_dir)
         self.image_size = image_size
@@ -52,6 +58,7 @@ class DefectDataset(Dataset):
         return labels
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
+        """按索引读取一个样本，使图像与对应监督信号一起进入批处理。"""
         image_path = self.images[index]
         bgr = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
         if bgr is None:
@@ -65,7 +72,9 @@ class DefectDataset(Dataset):
         return image, torch.from_numpy(labels)
 
 
-def defect_collate(batch: list[tuple[torch.Tensor, torch.Tensor]]) -> tuple[torch.Tensor, list[torch.Tensor]]:
+def defect_collate(
+    batch: list[tuple[torch.Tensor, torch.Tensor]]
+) -> tuple[torch.Tensor, list[torch.Tensor]]:
     """目标数量不同，标签保留为按图像分组的 list。"""
     images, labels = zip(*batch)
     return torch.stack(images), list(labels)

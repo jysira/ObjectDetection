@@ -1,6 +1,8 @@
+# 导出 TensorRT 引擎，INT8 校准只使用训练图。
 from __future__ import annotations
 
 import argparse
+from common import CLAHE_CONFIG, WEIGHTS_DIR
 import gc
 import shutil
 import tempfile
@@ -11,18 +13,25 @@ import yaml
 from ultralytics import YOLO
 from ultralytics.cfg import DEFAULT_CFG_DICT
 
-PROJECT = Path(r"D:\pycharm\PycharmProjects\PythonProject1\PCB_defect")
 
-
-def main() -> None:
+def parse_cli(argv=None):
+    """集中解析选项，命令行参数与后续计算分开，便于单独验证默认值。"""
     parser = argparse.ArgumentParser(description="依次导出 FP16 和 INT8 TensorRT 引擎")
-    parser.add_argument("--weights", default=str(PROJECT / "D:/pycharm/pythonProject/VisualProjects/ObjectDetection/runs/01_detection/training/PCB_defect_clahe/weights/best.pt"))
-    parser.add_argument("--data", default=str(PROJECT / "D:/pycharm/pythonProject/VisualProjects/ObjectDetection/data/pcb_detection_clahe/dataset.yaml"), help="INT8 校准数据配置，校准只使用 train")
+    parser.add_argument("--weights", default=str(WEIGHTS_DIR / "best.pt"))
+    parser.add_argument(
+        # 用训练部分确定 INT8 激活范围，校准图应覆盖常见光照与缺陷尺度，测试集应保持独立。
+        "--data", default=str(CLAHE_CONFIG), help="INT8 校准数据配置，校准只使用 train"
+    )
     parser.add_argument("--output-dir", default=None, help="默认在权重目录下新建 exports_* 文件夹")
     parser.add_argument("--imgsz", type=int, default=1024)
     parser.add_argument("--device", default="0")
     parser.add_argument("--fraction", type=float, default=1.0, help="训练数据用于校准的比例 (0, 1]")
-    args = parser.parse_args()
+    return parser, parser.parse_args(argv)
+
+
+def main() -> None:
+    """导出 TensorRT 引擎，INT8 校准只使用训练图。"""
+    parser, args = parse_cli()
     weights = Path(args.weights).resolve()
     data = Path(args.data).resolve()
     if not weights.is_file() or not data.is_file():
@@ -49,7 +58,9 @@ def main() -> None:
     else:
         output = Path(tempfile.mkdtemp(prefix="exports_", dir=weights.parent))
     calibration = output / "calibration_train.yaml"
-    calibration.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    calibration.write_text(
+        yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
     print(f"输出目录：{output}", flush=True)
 
     failures = []
@@ -60,8 +71,15 @@ def main() -> None:
             staged_weights = output / f"{weights.stem}_{name}.pt"
             shutil.copy2(weights, staged_weights)
             model = YOLO(str(staged_weights))
-            options = dict(format="engine", imgsz=args.imgsz, device=args.device,
-                           batch=1, dynamic=True, simplify=True, nms=True)
+            options = dict(
+                format="engine",
+                imgsz=args.imgsz,
+                device=args.device,
+                batch=1,
+                dynamic=True,
+                simplify=True,
+                nms=True,
+            )
             if "quantize" in DEFAULT_CFG_DICT:
                 options["quantize"] = bits
             else:
@@ -69,6 +87,7 @@ def main() -> None:
             if bits == 8:
                 options.update(data=str(calibration), fraction=args.fraction)
             print(f"\n开始导出 {name.upper()}...", flush=True)
+            # 在同一权重上生成不同精度引擎，分别核对输入形状、类别顺序和精度回退。
             result = Path(model.export(**options)).resolve()
             if not result.is_file() or result.stat().st_size == 0:
                 raise RuntimeError(f"未生成有效引擎文件：{result}")

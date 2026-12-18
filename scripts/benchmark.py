@@ -1,6 +1,8 @@
+# 预热后重复推理，减少首次加载对耗时统计的影响。
 from __future__ import annotations
 
 import argparse
+from common import ROOT, WEIGHTS_DIR
 import json
 import time
 from pathlib import Path
@@ -8,8 +10,6 @@ from pathlib import Path
 import numpy as np
 import torch
 from ultralytics import YOLO
-
-from common import ROOT
 
 
 def benchmark_one(
@@ -65,21 +65,35 @@ def benchmark_one(
     }
 
 
-def main() -> None:
+def parse_cli(argv=None):
+    """集中解析选项，命令行参数与后续计算分开，便于单独验证默认值。"""
     parser = argparse.ArgumentParser(description="比较 PyTorch / ONNX / TensorRT 推理延迟与 FPS")
-    parser.add_argument("--weights", nargs="+", default=[
-        r"D:\pycharm\pythonProject\VisualProjects\ObjectDetection\runs\01_detection\training\PCB_defect_clahe\weights\best.pt",
-        r"D:\pycharm\pythonProject\VisualProjects\ObjectDetection\runs\01_detection\training\PCB_defect_clahe\weights\best.onnx",
-        r"D:\pycharm\pythonProject\VisualProjects\ObjectDetection\runs\01_detection\training\PCB_defect_clahe\weights\exports_nrxrkkhq\best_fp16.engine",
-        r"D:\pycharm\pythonProject\VisualProjects\ObjectDetection\runs\01_detection\training\PCB_defect_clahe\weights\exports_nrxrkkhq\best_int8.engine",
-    ], help="可同时给 .pt .onnx .engine")
+    parser.add_argument(
+        "--weights",
+        nargs="+",
+        default=[
+            str(WEIGHTS_DIR / "best.pt"),
+            str(WEIGHTS_DIR / "best.onnx"),
+            str(WEIGHTS_DIR / "exports_nrxrkkhq/best_fp16.engine"),
+            str(WEIGHTS_DIR / "exports_nrxrkkhq/best_int8.engine"),
+        ],
+        help="可同时给 .pt .onnx .engine",
+    )
     parser.add_argument("--imgsz", type=int, default=1024)
     parser.add_argument("--runs", type=int, default=100)
     parser.add_argument("--device", default="0")
-    args = parser.parse_args()
+    return parser, parser.parse_args(argv)
 
+
+def main() -> None:
+    """预热后重复推理，减少首次加载对耗时统计的影响。"""
+    parser, args = parse_cli()
+
+    if args.runs < 1:
+        parser.error("重复次数至少为 1")
     # 用随机噪声而非全零，避免后端对全零输入走短路优化导致延迟偏低
     rng = np.random.default_rng(seed=42)
+    # 生成固定尺寸的随机输入，减少内容差异。该结果不包含真实相机取图与传输。
     image = rng.integers(0, 256, size=(args.imgsz, args.imgsz, 3), dtype=np.uint8)
 
     rows = [benchmark_one(w, image, args.imgsz, args.runs, args.device) for w in args.weights]

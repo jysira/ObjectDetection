@@ -1,4 +1,6 @@
+# 从 COCO 标注构造语义图，供独立数据管线使用。
 """COCO polygon to semantic-mask dataset for PCB defect segmentation."""
+
 from __future__ import annotations
 
 import json
@@ -37,7 +39,9 @@ class CocoSemanticDataset(Dataset):
         for annotation in data["annotations"]:
             if annotation["category_id"] in self.category_to_label:
                 self.annotations.setdefault(annotation["image_id"], []).append(annotation)
-        missing = [x["file_name"] for x in self.images if not (self.split_dir / x["file_name"]).is_file()]
+        missing = [
+            x["file_name"] for x in self.images if not (self.split_dir / x["file_name"]).is_file()
+        ]
         if missing:
             raise FileNotFoundError(f"COCO 中有 {len(missing)} 张图像缺失，例如: {missing[0]}")
 
@@ -45,6 +49,7 @@ class CocoSemanticDataset(Dataset):
         return len(self.images)
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
+        """按索引读取一个样本，使图像与对应监督信号一起进入批处理。"""
         record = self.images[index]
         image_path = self.split_dir / record["file_name"]
         bgr = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
@@ -66,6 +71,8 @@ class CocoSemanticDataset(Dataset):
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         rgb = cv2.resize(rgb, (self.image_size, self.image_size), interpolation=cv2.INTER_LINEAR)
         mask = cv2.resize(mask, (self.image_size, self.image_size), interpolation=cv2.INTER_NEAREST)
-        image_tensor = torch.from_numpy(np.ascontiguousarray(rgb.transpose(2, 0, 1))).float() / 255.0
+        image_tensor = (
+            torch.from_numpy(np.ascontiguousarray(rgb.transpose(2, 0, 1))).float() / 255.0
+        )
         mask_tensor = torch.from_numpy(np.ascontiguousarray(mask)).long()
         return image_tensor, mask_tensor

@@ -1,3 +1,4 @@
+# 按方法选择滤波与增强，比较噪声和细节保留。
 from __future__ import annotations
 
 import cv2
